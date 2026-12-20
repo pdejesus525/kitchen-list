@@ -60,7 +60,7 @@ function listen(joining){unsub.forEach(f=>f());unsub=[];got={};const S=K.S;
     if(!snap.metadata.fromCache)got[c]=1;done()},err))}
 
 function begin(mode){// mode: 'resume' | 'join' | 'create'
-  if(!user)return;K.toast(mode==='join'?'Joining your household list…':mode==='create'?'Setting up your shared list…':'');
+  if(!user)return;if(mode!=='resume')K.toast(mode==='join'?'Joining your household list…':'Setting up your shared list…');
   if(mode!=='resume'||!base||base.h!==hid){base={h:hid,u:{},d:{}};saveBase()}
   if(mode==='create'){ready=true;bulk=true;order(K.S);flush();bulk=false;listen(false);K.toast('Your shared list is ready. Send the link from ••• › Household and sharing.')}
   else if(mode==='join'){ready=false;for(const c of COLL)K.S[c]=[];listen(true)}
