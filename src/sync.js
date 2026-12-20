@@ -3,7 +3,7 @@
 // items, recipes, buys and cooked are one doc each in subcollections ({j: JSON string}).
 import {initializeApp} from 'firebase/app';
 import {getAuth,signInAnonymously,onAuthStateChanged} from 'firebase/auth';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,setDoc,writeBatch,serverTimestamp} from 'firebase/firestore';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,memoryLocalCache,doc,collection,onSnapshot,setDoc,writeBatch,serverTimestamp} from 'firebase/firestore';
 import {firebaseConfig} from './config.js';
 
 const K=window.KL;
@@ -69,11 +69,12 @@ function begin(mode){// mode: 'resume' | 'join' | 'create'
 // ---------- Screens ----------
 const nameField=()=>`<label>Your name<input id="f-me" required maxlength="24" value="${esc(window.KL_ME)}" placeholder="e.g. Paolo" autocomplete="given-name"></label><p class="hint" style="margin-top:-4px">Shown to the others when you add or tick something.</p>`;
 const setMe=()=>{const v=$('#f-me')?.value.trim();if(v){window.KL_ME=v;localStorage.setItem(LS_ME,v)}};
-function welcome(){K.sheet(`<h2>Share this list</h2><p>Set up one shared list for your household. Everyone opens the same link and sees changes as they happen. No accounts needed.</p>${nameField()}<div style="display:grid;gap:8px;margin-top:8px"><button class="go">Start our shared list</button><button type="button" class="alt" data-a="kimport">Bring in data from the prototype first</button></div><p class="hint" style="margin-top:12px">Got a link from someone in your household? Open that link instead, and you'll join their list.</p>`,()=>{setMe();create()})}
+function welcome(){K.sheet(`<h2>Share this list</h2><p>Set up one shared list for your household. Everyone opens the same link and sees changes as they happen. No accounts needed.</p>${nameField()}<div style="display:grid;gap:8px;margin-top:8px"><button class="go">Start our shared list</button><button type="button" class="alt" data-a="kimport">Bring in data from the prototype first</button></div><h3 style="margin:16px 0 6px;font-size:16px">Joining someone else's list?</h3><button type="button" class="alt" style="width:100%" data-a="kjoinlink">I have an invite link</button>`,()=>{setMe();create()})}
 function create(){hid=newId();localStorage.setItem(LS_H,hid);begin('create')}
 function join(h){K.sheet(`<h2>Join your household list</h2><p>You've been invited to a shared kitchen list. Anything you add or tick shows up for everyone straight away.</p>${nameField()}<div class="row wrap"><button class="go grow">Join</button><button type="button" class="alt" data-a="close">Not now</button></div>${hid&&hid!==h?'<p class="hint">This replaces the list currently on this device.</p>':''}`,()=>{setMe();hid=h;localStorage.setItem(LS_H,hid);history.replaceState(null,'',location.pathname);begin('join')})}
 K.A.house=()=>{if(!hid)return welcome();const t=lastSync?new Date(lastSync).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
-  K.sheet(`<h2>Household and sharing</h2><p class="hint" style="margin-top:-6px">${esc(navigator.onLine?status:'Offline. Changes are kept and sent when you\'re back online.')}${t&&navigator.onLine?' · checked '+t:''}</p>${nameField()}<h3 style="margin:14px 0 6px;font-size:16px">Invite someone</h3><p class="hint" style="margin-top:0">Anyone with this link can see and change your list, so only send it to your household.</p><div style="display:grid;gap:8px"><button type="button" class="go" data-a="kshare">Share the link</button><button type="button" class="alt" data-a="kcopy">Copy the link</button></div><p class="hint" id="kmsg"></p><div class="row wrap" style="margin-top:8px"><button class="alt grow">Save name</button><button type="button" class="alt" data-a="close">Close</button></div><button type="button" class="txt" style="margin-top:12px;padding-left:0" data-a="kimport">Bring in data from the prototype</button><br><button type="button" class="txt" style="padding-left:0" data-a="kleave">Stop sharing on this device</button>`,()=>{setMe();K.toast('Name saved')})};
+  K.sheet(`<h2>Household and sharing</h2><p class="hint" style="margin-top:-6px">${esc(navigator.onLine?status:'Offline. Changes are kept and sent when you\'re back online.')}${t&&navigator.onLine?' · checked '+t:''}</p>${nameField()}<h3 style="margin:14px 0 6px;font-size:16px">Invite someone</h3><p class="hint" style="margin-top:0">Anyone with this link can see and change your list, so only send it to your household.</p><div style="display:grid;gap:8px"><button type="button" class="go" data-a="kshare">Share the link</button><button type="button" class="alt" data-a="kcopy">Copy the link</button></div><p class="hint" id="kmsg"></p><div class="row wrap" style="margin-top:8px"><button class="alt grow">Save name</button><button type="button" class="alt" data-a="close">Close</button></div><button type="button" class="txt" style="margin-top:12px;padding-left:0" data-a="kimport">Bring in data from the prototype</button><br><button type="button" class="txt" style="padding-left:0" data-a="kjoinlink">Join a different household</button><br><button type="button" class="txt" style="padding-left:0" data-a="kleave">Stop sharing on this device</button>`,()=>{setMe();K.toast('Name saved')})};
+K.A.kjoinlink=()=>{setMe();K.sheet(`<h2>Join with an invite link</h2><p>Paste the invite link you were sent.</p><label>Invite link<input id="f-l" required placeholder="https://…#h=…" autocomplete="off"></label>${nameField()}<div class="row wrap"><button class="go grow">Join</button><button type="button" class="alt" data-a="close">Cancel</button></div>`,()=>{const v=$('#f-l').value,h=(v.match(/h=([A-Za-z0-9]{20,64})/)||v.trim().match(/^([A-Za-z0-9]{20,64})$/)||[])[1];setMe();if(!h){K.toast('That link has no household code in it. Ask for the link to be sent again from ••• › Household and sharing › Share the link.');return}hid=h;localStorage.setItem(LS_H,hid);begin('join')})};
 K.A.kshare=async()=>{const u=link();try{await navigator.share({title:'Our kitchen list',text:'Join our shared kitchen list:',url:u})}catch(e){if(e.name!=='AbortError')K.A.kcopy()}};
 K.A.kcopy=async()=>{const u=link();let ok=false;try{await navigator.clipboard.writeText(u);ok=true}catch{}const m=$('#kmsg');if(m)m.textContent=ok?'Link copied.':u};
 K.A.kleave=()=>{K.sheet(`<h2>Stop sharing on this device?</h2><p>This device keeps a copy of the list but stops syncing. The others keep the shared list. You can join again with the link.</p><div class="row wrap"><button class="go grow">Stop sharing here</button><button type="button" class="alt" data-a="close">Cancel</button></div>`,()=>{unsub.forEach(f=>f());unsub=[];ready=false;hid='';base=null;localStorage.removeItem(LS_H);localStorage.removeItem(LS_B);K.toast('Not sharing on this device')})};
@@ -87,14 +88,14 @@ function importData(I){const S=K.S;for(const k of Object.keys(S))if(!LOCAL.has(k
 
 // ---------- Boot ----------
 const app=initializeApp(firebaseConfig);
-db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){console.warn(e);db=initializeFirestore(app,{localCache:memoryLocalCache()})}
 const auth=getAuth(app);
 const inv=(location.hash.match(/[#&]h=([A-Za-z0-9]{20,64})/)||[])[1];
 onAuthStateChanged(auth,u=>{if(!u||user)return;user=u;
   if(inv&&inv!==hid)join(inv);
   else if(hid)begin('resume');
   else if(!localStorage.getItem('kl-welcomed')){localStorage.setItem('kl-welcomed','1');welcome()}});
-signInAnonymously(auth).catch(e=>{status='Can\'t connect: '+(e.code||e.message);console.error(e)});
+signInAnonymously(auth).catch(e=>{status='Can\'t connect: '+(e.code||e.message);console.error(e);K.toast('Can\'t connect to the shared list ('+(e.code||e.message)+')')});
 if(inv&&inv===hid)history.replaceState(null,'',location.pathname);
 addEventListener('online',()=>flush());
 window.KL_sync={get hid(){return hid},get ready(){return ready},get status(){return status},flush};
