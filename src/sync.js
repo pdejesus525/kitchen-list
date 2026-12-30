@@ -32,39 +32,48 @@ window.KL_push=()=>{if(!ready||!hid)return;const S=K.S;
   for(const i of S.items||[]){const pd=base.d[i.id];if(pd===undefined&&!bulk&&!i.by){i.by=window.KL_ME;i.at=Date.now()}else if(pd===false&&i.d&&!i.by){i.by=window.KL_ME;i.at=Date.now()}}
   order(S);clearTimeout(timer);timer=setTimeout(flush,60)};
 
+// Before Dec 2026, tapping Undo made a device ignore incoming changes while still recording them as received, so the next
+// flush would delete or overwrite them for everyone. Once per device, find entries that differ from what was last synced
+// and hold them (base.u[u]='') until the server's copy has arrived and been applied.
+function repair(){if(base.fix)return;let U;try{U=units(JSON.parse(window.KL_RAW))}catch{U=units(K.S)}
+  for(const u in base.u){const j=U.get(u);if(j===undefined||hash(j)!==base.u[u])base.u[u]=''}saveBase()}
+function settle(p){if(base.fix)return;for(const u in base.u)if(base.u[u]===''&&u.startsWith(p))delete base.u[u];
+  if(got.m&&COLL.every(c=>got[c])){base.fix=1;saveBase();flush()}}
+
 function flush(){if(!ready||!hid||!db)return;const S=K.S,U=units(S),main={},ops=[];
-  for(const[u,j]of U){const h=hash(j);if(base.u[u]!==h){base.u[u]=h;if(u[0]==='m')main['k_'+u.slice(2)]=j;else{const[,c,id]=u.split(':');ops.push(['set',c,id,j])}}}
-  for(const u in base.u)if(!U.has(u)){delete base.u[u];if(u[0]==='c'){const[,c,id]=u.split(':');ops.push(['del',c,id])}}
-  base.d={};for(const i of S.items||[])base.d[i.id]=!!i.d;saveBase();
+  for(const[u,j]of U){const h=hash(j);if(base.u[u]!==''&&base.u[u]!==h){base.u[u]=h;if(u[0]==='m')main['k_'+u.slice(2)]=j;else{const[,c,id]=u.split(':');ops.push(['set',c,id,j])}}}
+  for(const u in base.u)if(!U.has(u)&&base.u[u]!==''){delete base.u[u];if(u[0]==='c'){const[,c,id]=u.split(':');ops.push(['del',c,id])}}
+  base.d={};for(const i of S.items||[])base.d[i.id]=!!i.d;saveS();saveBase();
   if(Object.keys(main).length)setDoc(houseRef(),{...main,t:serverTimestamp()},{merge:true}).catch(err);
   for(let k=0;k<ops.length;k+=200){const b=writeBatch(db);for(const[t,c,id,j]of ops.slice(k,k+200)){const r=doc(db,'households',hid,c,id);t==='set'?b.set(r,{j}):b.delete(r)}b.commit().catch(err)}}
 
 let lastErr='';function err(e){console.error(e);lastErr=(e.code||e.message||String(e));status='Not syncing: '+lastErr;K.toast('Sync problem: '+(e.code||e.message))}
 const redraw=()=>{clearTimeout(drawT);drawT=setTimeout(()=>{saveS();saveBase();K.draw()},80)};
 
-function listen(joining){unsub.forEach(f=>f());unsub=[];got={};const S=K.S;
-  const done=()=>{if(ready)return;if(got.m&&COLL.every(c=>got[c])){ready=true;
+// Always read K.S when a change arrives: the app may have replaced the object since listening began.
+function listen(joining){unsub.forEach(f=>f());unsub=[];got={};
+  const done=()=>{if(ready)return;const S=K.S;if(got.m&&COLL.every(c=>got[c])){ready=true;
       if(joining){for(const k in S)if(!LOCAL.has(k)&&!COLL.includes(k)&&base.u['m:'+k]===undefined){if(Array.isArray(S[k]))S[k]=[];else if(S[k]&&typeof S[k]==='object'&&!['lists','shops','aisles'].includes(k))S[k]={}}
         if(!(S.lists||[]).length)S.lists=[{id:'gro',n:'Groceries'}];redraw();K.toast('You\'re in. This list is now shared.')}
       flush()}};
-  unsub.push(onSnapshot(houseRef(),{includeMetadataChanges:true},snap=>{const d=snap.data()||{};let ch=0;
+  unsub.push(onSnapshot(houseRef(),{includeMetadataChanges:true},snap=>{const S=K.S,d=snap.data()||{};let ch=0;
     for(const f in d){if(!f.startsWith('k_'))continue;const k=f.slice(2);if(LOCAL.has(k))continue;const h=hash(d[f]);if(base.u['m:'+k]!==h){try{S[k]=JSON.parse(d[f]);base.u['m:'+k]=h;ch=1}catch{}}}
     if(!snap.metadata.fromCache){got.m=1;lastSync=Date.now();status=snap.metadata.hasPendingWrites?'Saving…':'Up to date'}
-    if(ch)redraw();done()},err));
-  for(const c of COLL)unsub.push(onSnapshot(collection(db,'households',hid,c),{includeMetadataChanges:true},snap=>{let ch=0;S[c]??=[];
+    if(ch)redraw();if(got.m)settle('m:');done()},err));
+  for(const c of COLL)unsub.push(onSnapshot(collection(db,'households',hid,c),{includeMetadataChanges:true},snap=>{const S=K.S;let ch=0;S[c]??=[];
     for(const x of snap.docChanges()){const id=x.doc.id,u='c:'+c+':'+id;
       if(x.type==='removed'){if(base.u[u]!==undefined){S[c]=S[c].filter(o=>o.id!==id);delete base.u[u];ch=1}continue}
       const j=x.doc.data().j,h=hash(j);if(base.u[u]===h)continue;let o;try{o=JSON.parse(j)}catch{continue}
       const A=S[c],k=A.findIndex(y=>y.id===id);k>=0?A[k]=o:A.push(o);base.u[u]=h;if(c==='items')base.d[id]=!!o.d;ch=1}
     if(ch){S[c].sort((a,b)=>(a._o??0)-(b._o??0));redraw()}
-    if(!snap.metadata.fromCache)got[c]=1;done()},err))}
+    if(!snap.metadata.fromCache){got[c]=1;settle('c:'+c+':')}done()},err))}
 
 function begin(mode){// mode: 'resume' | 'join' | 'create'
   if(!user)return;if(mode!=='resume')K.toast(mode==='join'?'Joining your household list…':'Setting up your shared list…');
-  if(mode!=='resume'||!base||base.h!==hid){base={h:hid,u:{},d:{}};saveBase()}
+  if(mode!=='resume'||!base||base.h!==hid){base={h:hid,u:{},d:{},fix:1};saveBase()}
   if(mode==='create'){ready=true;bulk=true;order(K.S);flush();bulk=false;listen(false);K.toast('Your shared list is ready. Send the link from ••• › Household and sharing.')}
   else if(mode==='join'){ready=false;for(const c of COLL)K.S[c]=[];listen(true)}
-  else{ready=true;listen(false);flush()}}
+  else{repair();ready=true;listen(false);flush()}}
 
 // ---------- Screens ----------
 const nameField=()=>`<label>Your name<input id="f-me" required maxlength="24" value="${esc(window.KL_ME)}" placeholder="e.g. Paolo" autocomplete="given-name"></label><p class="hint" style="margin-top:-4px">Shown to the others when you add or tick something.</p>`;
